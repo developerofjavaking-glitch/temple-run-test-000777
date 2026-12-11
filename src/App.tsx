@@ -1139,7 +1139,7 @@ export default function App() {
       {/* In-Game Responsive HUD (never clips on mobile) */}
       {gameState !== "TITLE_MENU" && (
         <header className="hud-bar" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="hud-brand">Temple Run</div>
+          <div className="hud-brand">Easy Run</div>
 
           <div className="hud-metrics" aria-live="polite">
             <span className="hud-metric hud-metric-mode">
@@ -1484,7 +1484,7 @@ export default function App() {
                 strokeWidth="1.8"
               />
             </svg>
-            <h1 className="lobby-title">Temple Run</h1>
+            <h1 className="lobby-title">Easy Run</h1>
             <p className="lobby-subtitle">Endless Relic Runner</p>
           </div>
 

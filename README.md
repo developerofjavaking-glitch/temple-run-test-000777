@@ -1,7 +1,7 @@
-# Temple Run — Endless Runner
+# Easy Run — Endless Runner
 
 <p align="center">
-  <img src="./public/man.gif" alt="Temple Runner Animation" width="120" />
+  <img src="./public/man.gif" alt="Easy Run Runner Animation" width="120" />
   &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="./public/birds.gif" alt="Flying Birds Animation" width="140" />
 </p>
@@ -21,7 +21,7 @@ An endless 2D temple runner built with React, TypeScript, and Vite. Dash across 
 ## Visual Preview
 
 <p align="center">
-  <img src="./public/ground.png" alt="Temple Run Stage Backdrop" width="760" />
+  <img src="./public/ground.png" alt="Easy Run Stage Backdrop" width="760" />
 </p>
 
 | Runner Sprite | Sky Ambience |

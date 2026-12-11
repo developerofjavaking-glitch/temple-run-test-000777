@@ -4,9 +4,11 @@ import { soundEngine } from "./utils/sound";
 type GameState = "TITLE_MENU" | "PLAYING" | "PAUSED" | "GAME_OVER";
 type DifficultyMode = "easy" | "normal" | "hard";
 type PillarVariant = "stone" | "totem" | "tall";
+type TrailId = "classic" | "sunfire" | "jade" | "crimson";
 
 interface DifficultyConfig {
   label: string;
+  paceLabel: string;
   description: string;
   baseSpeed: number;
   maxSpeed: number;
@@ -18,14 +20,60 @@ interface DifficultyConfig {
   tallChanceMax: number;
   doublePillarChance: number;
   pillarPoints: number;
-  paceLabel: string;
 }
+
+interface RunnerTrail {
+  id: TrailId;
+  name: string;
+  cost: number;
+  dustColor: string;
+  jumpColor: string;
+  glowFilter: string;
+}
+
+const RUNNER_TRAILS: RunnerTrail[] = [
+  {
+    id: "classic",
+    name: "Classic",
+    cost: 0,
+    dustColor: "#d6b98c",
+    jumpColor: "#fde68a",
+    glowFilter: "drop-shadow(0 6px 10px rgba(0, 0, 0, 0.48))",
+  },
+  {
+    id: "sunfire",
+    name: "Sunfire",
+    cost: 15,
+    dustColor: "#fbbf24",
+    jumpColor: "#fef08a",
+    glowFilter:
+      "drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 12px rgba(251, 191, 36, 0.72))",
+  },
+  {
+    id: "jade",
+    name: "Jade",
+    cost: 30,
+    dustColor: "#34d399",
+    jumpColor: "#a7f3d0",
+    glowFilter:
+      "drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 12px rgba(52, 211, 153, 0.72))",
+  },
+  {
+    id: "crimson",
+    name: "Crimson",
+    cost: 50,
+    dustColor: "#f87171",
+    jumpColor: "#fecaca",
+    glowFilter:
+      "drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 12px rgba(248, 113, 113, 0.75))",
+  },
+];
 
 const DIFFICULTY_CONFIGS: Record<DifficultyMode, DifficultyConfig> = {
   easy: {
     label: "Easy",
-    paceLabel: "Relaxed Pace",
-    description: "Relaxed pace, wider obstacle gaps, and gentle speed ramp.",
+    paceLabel: "Relaxed",
+    description: "Relaxed speed, wide obstacle gaps, and gentle acceleration.",
     baseSpeed: 310,
     maxSpeed: 540,
     speedStep: 5,
@@ -39,8 +87,8 @@ const DIFFICULTY_CONFIGS: Record<DifficultyMode, DifficultyConfig> = {
   },
   normal: {
     label: "Normal",
-    paceLabel: "Balanced Pace",
-    description: "Balanced temple pace with taller totems and steady acceleration.",
+    paceLabel: "Balanced",
+    description: "Balanced pace with tall stone totems and steady speed climb.",
     baseSpeed: 390,
     maxSpeed: 760,
     speedStep: 8,
@@ -54,8 +102,8 @@ const DIFFICULTY_CONFIGS: Record<DifficultyMode, DifficultyConfig> = {
   },
   hard: {
     label: "Hard",
-    paceLabel: "2x Pillar Pts",
-    description: "Fast pace, tighter gaps, paired pillars, and +2 points per pillar.",
+    paceLabel: "2x Pts",
+    description: "High speed, tighter gaps, paired pillars, and +2 points per pillar.",
     baseSpeed: 485,
     maxSpeed: 960,
     speedStep: 11,
@@ -130,6 +178,9 @@ type BestScoresMap = Record<DifficultyMode, number>;
 
 const BEST_SCORES_STORAGE_KEY = "temple_run_best_scores_v1";
 const MODE_STORAGE_KEY = "temple_run_mode_v1";
+const COINS_STORAGE_KEY = "temple_run_coin_bank_v1";
+const UNLOCKED_TRAILS_KEY = "temple_run_unlocked_trails_v1";
+const SELECTED_TRAIL_KEY = "temple_run_selected_trail_v1";
 
 const GRAVITY = -2650;
 const FAST_FALL_EXTRA_GRAVITY = -3400;
@@ -193,6 +244,67 @@ function saveMode(mode: DifficultyMode) {
   }
 }
 
+function readCoinBank(): number {
+  try {
+    const raw = window.localStorage.getItem(COINS_STORAGE_KEY);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveCoinBank(coins: number) {
+  try {
+    window.localStorage.setItem(COINS_STORAGE_KEY, String(coins));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readUnlockedTrails(): TrailId[] {
+  try {
+    const raw = window.localStorage.getItem(UNLOCKED_TRAILS_KEY);
+    if (!raw) return ["classic"];
+    const parsed = JSON.parse(raw) as unknown[];
+    const valid = parsed.filter(
+      (item): item is TrailId =>
+        item === "classic" || item === "sunfire" || item === "jade" || item === "crimson"
+    );
+    return valid.includes("classic") ? valid : ["classic", ...valid];
+  } catch {
+    return ["classic"];
+  }
+}
+
+function saveUnlockedTrails(trails: TrailId[]) {
+  try {
+    window.localStorage.setItem(UNLOCKED_TRAILS_KEY, JSON.stringify(trails));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readSelectedTrail(): TrailId {
+  try {
+    const raw = window.localStorage.getItem(SELECTED_TRAIL_KEY);
+    if (raw === "classic" || raw === "sunfire" || raw === "jade" || raw === "crimson") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return "classic";
+}
+
+function saveSelectedTrail(trail: TrailId) {
+  try {
+    window.localStorage.setItem(SELECTED_TRAIL_KEY, trail);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -201,6 +313,24 @@ export default function App() {
 
   const [difficulty, setDifficulty] = useState<DifficultyMode>(() => readSavedMode());
   const difficultyRef = useRef<DifficultyMode>(difficulty);
+
+  const [coinBank, setCoinBank] = useState<number>(() => readCoinBank());
+  const coinBankRef = useRef<number>(coinBank);
+
+  const [unlockedTrails, setUnlockedTrails] = useState<TrailId[]>(() =>
+    readUnlockedTrails()
+  );
+  const [selectedTrail, setSelectedTrail] = useState<TrailId>(() => {
+    const saved = readSelectedTrail();
+    const unlocked = readUnlockedTrails();
+    return unlocked.includes(saved) ? saved : "classic";
+  });
+  const selectedTrailRef = useRef<TrailId>(selectedTrail);
+
+  const [showGuide, setShowGuide] = useState<boolean>(false);
+  const showGuideRef = useRef<boolean>(false);
+
+  const [trailNotice, setTrailNotice] = useState<string | null>(null);
 
   const [stageWidth, setStageWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280
@@ -221,6 +351,7 @@ export default function App() {
   const jumpBufferRef = useRef<number>(0);
   const gameOverAtRef = useRef<number>(0);
   const milestoneTimerRef = useRef<number | null>(null);
+  const trailNoticeTimerRef = useRef<number | null>(null);
 
   const simRef = useRef<{
     manY: number;
@@ -276,9 +407,17 @@ export default function App() {
   const runnerXRef = useRef<number>(runnerX);
   runnerXRef.current = runnerX;
 
+  const activeTrailObj =
+    RUNNER_TRAILS.find((t) => t.id === selectedTrail) ?? RUNNER_TRAILS[0];
+
   const setStateSynced = useCallback((next: GameState) => {
     gameStateRef.current = next;
     setGameState(next);
+  }, []);
+
+  const setGuideSynced = useCallback((open: boolean) => {
+    showGuideRef.current = open;
+    setShowGuide(open);
   }, []);
 
   const selectDifficulty = useCallback((mode: DifficultyMode) => {
@@ -286,6 +425,51 @@ export default function App() {
     setDifficulty(mode);
     saveMode(mode);
   }, []);
+
+  const showTrailFeedback = useCallback((text: string) => {
+    setTrailNotice(text);
+    if (trailNoticeTimerRef.current !== null) {
+      window.clearTimeout(trailNoticeTimerRef.current);
+    }
+    trailNoticeTimerRef.current = window.setTimeout(() => {
+      setTrailNotice(null);
+      trailNoticeTimerRef.current = null;
+    }, 2000);
+  }, []);
+
+  const handleTrailSelect = useCallback(
+    (trail: RunnerTrail) => {
+      if (unlockedTrails.includes(trail.id)) {
+        selectedTrailRef.current = trail.id;
+        setSelectedTrail(trail.id);
+        saveSelectedTrail(trail.id);
+        soundEngine.playPass();
+        return;
+      }
+
+      if (coinBankRef.current >= trail.cost) {
+        const nextBank = coinBankRef.current - trail.cost;
+        coinBankRef.current = nextBank;
+        setCoinBank(nextBank);
+        saveCoinBank(nextBank);
+
+        const nextUnlocked: TrailId[] = [...unlockedTrails, trail.id];
+        setUnlockedTrails(nextUnlocked);
+        saveUnlockedTrails(nextUnlocked);
+
+        selectedTrailRef.current = trail.id;
+        setSelectedTrail(trail.id);
+        saveSelectedTrail(trail.id);
+
+        soundEngine.playMilestone();
+        showTrailFeedback(`${trail.name} trail unlocked`);
+      } else {
+        const needed = trail.cost - coinBankRef.current;
+        showTrailFeedback(`Need ${needed} more coins for ${trail.name}`);
+      }
+    },
+    [showTrailFeedback, unlockedTrails]
+  );
 
   const spawnBurst = useCallback(
     (x: number, y: number, count: number, color: string, speedScale = 1) => {
@@ -362,19 +546,23 @@ export default function App() {
   }, []);
 
   const startRun = useCallback(() => {
+    setGuideSynced(false);
     resetSimulation();
     setStateSynced("PLAYING");
     soundEngine.playPass();
-  }, [resetSimulation, setStateSynced]);
+  }, [resetSimulation, setGuideSynced, setStateSynced]);
 
   const executeJump = useCallback(() => {
     const sim = simRef.current;
+    const trail =
+      RUNNER_TRAILS.find((t) => t.id === selectedTrailRef.current) ?? RUNNER_TRAILS[0];
+
     if (sim.manY <= 2) {
       sim.manVy = JUMP_VELOCITY;
       sim.manY = 2;
       sim.jumpsRemaining = 1;
       jumpBufferRef.current = 0;
-      spawnBurst(runnerXRef.current + RUNNER_WIDTH * 0.45, 6, 6, "#d6b98c", 0.85);
+      spawnBurst(runnerXRef.current + RUNNER_WIDTH * 0.45, 6, 6, trail.dustColor, 0.85);
       soundEngine.playJump(false);
       return true;
     }
@@ -383,7 +571,13 @@ export default function App() {
       sim.manVy = DOUBLE_JUMP_VELOCITY;
       sim.jumpsRemaining = 0;
       jumpBufferRef.current = 0;
-      spawnBurst(runnerXRef.current + RUNNER_WIDTH * 0.5, sim.manY + 14, 8, "#fbbf24", 1);
+      spawnBurst(
+        runnerXRef.current + RUNNER_WIDTH * 0.5,
+        sim.manY + 14,
+        8,
+        trail.jumpColor,
+        1
+      );
       soundEngine.playJump(true);
       return true;
     }
@@ -462,6 +656,14 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.code;
 
+      if (showGuideRef.current) {
+        if (key === "Escape" || key === "Enter" || key === "Space") {
+          e.preventDefault();
+          setGuideSynced(false);
+        }
+        return;
+      }
+
       if (key === "Space" || key === "ArrowUp" || key === "KeyW") {
         e.preventDefault();
         if (e.repeat) return;
@@ -529,7 +731,7 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [handleJumpAction, startRun, toggleMute, togglePause]);
+  }, [handleJumpAction, setGuideSynced, startRun, toggleMute, togglePause]);
 
   // Main 60fps requestAnimationFrame loop
   useEffect(() => {
@@ -627,6 +829,8 @@ export default function App() {
       const state = gameStateRef.current;
       const sim = simRef.current;
       const cfg = DIFFICULTY_CONFIGS[difficultyRef.current];
+      const trail =
+        RUNNER_TRAILS.find((t) => t.id === selectedTrailRef.current) ?? RUNNER_TRAILS[0];
 
       // Ambient birds drift gently on Title Menu and during Playing
       if (state === "TITLE_MENU" || state === "PLAYING") {
@@ -637,9 +841,42 @@ export default function App() {
       }
 
       if (state === "TITLE_MENU") {
-        sim.groundOffset = (sim.groundOffset - cfg.baseSpeed * 0.45 * dt) % 96;
+        const lobbySpeed = cfg.baseSpeed * 0.55;
+        sim.groundOffset = (sim.groundOffset - lobbySpeed * dt) % 96;
+
+        // Live runner sprint trail particles in the lobby
+        sim.dustTimer -= dt;
+        if (sim.dustTimer <= 0) {
+          sim.dustTimer = 0.14;
+          sim.particles.push({
+            id: nextIdRef.current++,
+            x: runnerXRef.current + 26,
+            y: 6,
+            vx: -lobbySpeed * 0.55,
+            vy: 24 + Math.random() * 26,
+            size: 4 + Math.random() * 3,
+            life: 0.28,
+            maxLife: 0.28,
+            color: trail.dustColor,
+          });
+        }
+
+        const activeParticles: Particle[] = [];
+        for (const p of sim.particles) {
+          p.life -= dt;
+          if (p.life <= 0) continue;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy -= 260 * dt;
+          activeParticles.push(p);
+        }
+        sim.particles = activeParticles;
+
         setSnapshot((prev) => ({
           ...prev,
+          manY: 0,
+          manTilt: 0,
+          particles: sim.particles.map((p) => ({ ...p })),
           groundOffset: sim.groundOffset,
           birdX: sim.birdX,
         }));
@@ -660,7 +897,13 @@ export default function App() {
 
         if (sim.manY <= 0) {
           if (prevY > 2) {
-            spawnBurst(runnerXRef.current + RUNNER_WIDTH * 0.45, 4, 5, "#b09572", 0.6);
+            spawnBurst(
+              runnerXRef.current + RUNNER_WIDTH * 0.45,
+              4,
+              5,
+              trail.dustColor,
+              0.6
+            );
           }
           sim.manY = 0;
           sim.manVy = 0;
@@ -673,21 +916,21 @@ export default function App() {
           jumpBufferRef.current = Math.max(0, jumpBufferRef.current - dt);
         }
 
-        // Running dust puffs
+        // Running trail dust puffs
         if (sim.manY === 0) {
           sim.dustTimer -= dt;
           if (sim.dustTimer <= 0) {
-            sim.dustTimer = 0.14;
+            sim.dustTimer = 0.13;
             sim.particles.push({
               id: nextIdRef.current++,
               x: runnerXRef.current + 26,
               y: 4,
               vx: -sim.speed * 0.35,
               vy: 25 + Math.random() * 25,
-              size: 4 + Math.random() * 3,
+              size: 4 + Math.random() * 3.5,
               life: 0.25,
               maxLife: 0.25,
-              color: "#bfa582",
+              color: trail.dustColor,
             });
           }
         }
@@ -774,6 +1017,12 @@ export default function App() {
             coin.collected = true;
             sim.coinsCollected += 1;
             sim.score += 5;
+
+            const updatedBank = coinBankRef.current + 1;
+            coinBankRef.current = updatedBank;
+            setCoinBank(updatedBank);
+            saveCoinBank(updatedBank);
+
             soundEngine.playCoin();
             spawnBurst(coin.x + coin.size / 2, bobY + coin.size / 2, 10, "#fde047", 1.05);
             sim.popups.push({
@@ -863,6 +1112,9 @@ export default function App() {
       if (milestoneTimerRef.current !== null) {
         window.clearTimeout(milestoneTimerRef.current);
       }
+      if (trailNoticeTimerRef.current !== null) {
+        window.clearTimeout(trailNoticeTimerRef.current);
+      }
     };
   }, [executeJump, setStateSynced, showMilestone, spawnBurst]);
 
@@ -884,34 +1136,17 @@ export default function App() {
       <div className="stage-backdrop" aria-hidden="true" />
       <div className="stage-scrim" aria-hidden="true" />
 
-      {/* Top HUD (hidden during Title Menu for clean showcase) */}
-      {gameState === "TITLE_MENU" ? (
-        <div
-          className="start-sound-wrap"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              toggleMute();
-            }}
-            aria-label={muted ? "Unmute sound" : "Mute sound"}
-          >
-            {muted ? "Sound Off" : "Sound On"}
-          </button>
-        </div>
-      ) : (
+      {/* In-Game Responsive HUD (never clips on mobile) */}
+      {gameState !== "TITLE_MENU" && (
         <header className="hud-bar" onPointerDown={(e) => e.stopPropagation()}>
           <div className="hud-brand">Temple Run</div>
 
           <div className="hud-metrics" aria-live="polite">
-            <span className="hud-metric">
+            <span className="hud-metric hud-metric-mode">
               <span className="hud-label">Mode</span>
               <span className="hud-value">{activeConfig.label}</span>
             </span>
-            <span className="hud-sep" aria-hidden="true">
+            <span className="hud-sep hud-sep-mode" aria-hidden="true">
               ·
             </span>
             <span className="hud-metric">
@@ -936,10 +1171,10 @@ export default function App() {
                 {snapshot.coinsCollected}
               </span>
             </span>
-            <span className="hud-sep" aria-hidden="true">
+            <span className="hud-sep hud-sep-speed" aria-hidden="true">
               ·
             </span>
-            <span className="hud-metric">
+            <span className="hud-metric hud-metric-speed">
               <span className="hud-label">Speed</span>
               <span className="hud-value tabular-nums">
                 {snapshot.speedMultiplier.toFixed(1)}x
@@ -957,7 +1192,7 @@ export default function App() {
               }}
               aria-label={muted ? "Unmute sound" : "Mute sound"}
             >
-              {muted ? "Sound Off" : "Sound On"}
+              {muted ? "Muted" : "Sound"}
             </button>
 
             {(gameState === "PLAYING" || gameState === "PAUSED") && (
@@ -1065,6 +1300,7 @@ export default function App() {
             alt="Temple runner"
             referrerPolicy="no-referrer"
             className="runner-img"
+            style={{ filter: activeTrailObj.glowFilter }}
             onError={() => setManImgFailed(true)}
           />
         )}
@@ -1147,27 +1383,123 @@ export default function App() {
         </div>
       )}
 
-      {/* Dedicated Title Screen Showcase */}
+      {/* Arcade Runner Start Lobby (Subway / Temple Run layout over live stage) */}
       {gameState === "TITLE_MENU" && (
         <div
-          className="start-backdrop"
+          className="lobby-layer"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <section className="start-panel" aria-label="Start Temple Run">
-            <div className="start-main">
-              <div>
-                <span className="start-kicker">Endless Temple Runner</span>
-                <h1 className="start-title">Temple Run</h1>
-                <p className="start-subtitle">
-                  Sprint past ancient stone pillars, snatch floating golden
-                  relics, and chain mid-air double jumps as the pace climbs.
-                </p>
-              </div>
+          {/* Top Bar: Coin Bank + Best Score + Guide + Sound */}
+          <div className="lobby-topbar">
+            <div className="lobby-bank">
+              <span className="lobby-bank-item">
+                <span className="lobby-bank-coin" aria-hidden="true" />
+                <span>Coins</span>
+                <span className="lobby-bank-val tabular-nums">{coinBank}</span>
+              </span>
+              <span className="hud-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="lobby-bank-item">
+                <span>Best</span>
+                <span className="lobby-bank-val tabular-nums">
+                  {activeBestScore}
+                </span>
+              </span>
+            </div>
 
-              <div className="start-modes-wrap">
-                <span className="start-modes-label">Select Mode</span>
+            <div className="lobby-top-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setGuideSynced(true);
+                }}
+              >
+                Controls
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleMute();
+                }}
+                aria-label={muted ? "Unmute sound" : "Mute sound"}
+              >
+                {muted ? "Muted" : "Sound"}
+              </button>
+            </div>
+          </div>
+
+          {/* Center-Top Temple Title Crest */}
+          <div className="lobby-hero-banner">
+            <svg
+              className="lobby-crest"
+              viewBox="0 0 120 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+            >
+              <path
+                d="M16 56H104"
+                stroke="#947452"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <rect
+                x="28"
+                y="24"
+                width="12"
+                height="31"
+                rx="1.5"
+                fill="#5C4430"
+                stroke="#987454"
+                strokeWidth="1.2"
+              />
+              <rect
+                x="80"
+                y="24"
+                width="12"
+                height="31"
+                rx="1.5"
+                fill="#5C4430"
+                stroke="#987454"
+                strokeWidth="1.2"
+              />
+              <path
+                d="M22 24L60 7L98 24H22Z"
+                fill="#463324"
+                stroke="#C59B6D"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <circle
+                cx="60"
+                cy="39"
+                r="10"
+                fill="#F59E0B"
+                stroke="#FDE68A"
+                strokeWidth="1.8"
+              />
+            </svg>
+            <h1 className="lobby-title">Temple Run</h1>
+            <p className="lobby-subtitle">Endless Relic Runner</p>
+          </div>
+
+          {/* Bottom Arcade Dock: Mode + Trail Aura + PLAY */}
+          <section className="lobby-dock" aria-label="Game Setup">
+            <div className="lobby-dock-top">
+              <div className="lobby-section">
+                <div className="lobby-section-label">
+                  <span>Difficulty Mode</span>
+                  <span className="tabular-nums">
+                    Best {activeConfig.label}: {activeBestScore}
+                  </span>
+                </div>
                 <div
-                  className="start-mode-grid"
+                  className="lobby-mode-row"
                   role="group"
                   aria-label="Select difficulty"
                 >
@@ -1178,161 +1510,122 @@ export default function App() {
                       <button
                         key={mode}
                         type="button"
-                        className={`start-mode-card ${
-                          selected ? "start-mode-card-active" : ""
+                        className={`lobby-mode-btn ${
+                          selected ? "lobby-mode-btn-active" : ""
                         }`}
                         aria-pressed={selected}
                         onClick={() => selectDifficulty(mode)}
                       >
-                        <span className="start-mode-name">{cfg.label}</span>
-                        <span className="start-mode-meta">{cfg.paceLabel}</span>
-                        <span className="start-mode-best tabular-nums">
-                          Best {bestScores[mode]}
+                        <span className="lobby-mode-name">{cfg.label}</span>
+                        <span className="lobby-mode-sub">{cfg.paceLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="lobby-section">
+                <div className="lobby-section-label">
+                  <span>Runner Trail</span>
+                  <span>{trailNotice ?? activeTrailObj.name}</span>
+                </div>
+                <div className="trail-row" role="group" aria-label="Runner trails">
+                  {RUNNER_TRAILS.map((trail) => {
+                    const unlocked = unlockedTrails.includes(trail.id);
+                    const active = selectedTrail === trail.id;
+                    return (
+                      <button
+                        key={trail.id}
+                        type="button"
+                        className={`trail-chip-btn ${
+                          active ? "trail-chip-active" : ""
+                        }`}
+                        aria-pressed={active}
+                        onClick={() => handleTrailSelect(trail)}
+                      >
+                        <span className="trail-chip-left">
+                          <span
+                            className="trail-swatch"
+                            style={{ backgroundColor: trail.dustColor }}
+                            aria-hidden="true"
+                          />
+                          <span>{trail.name}</span>
+                        </span>
+                        <span className="trail-cost">
+                          {active ? "Active" : unlocked ? "Ready" : `${trail.cost}c`}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                <p className="mode-note">{activeConfig.description}</p>
-              </div>
-
-              <div className="start-cta-row">
-                <button
-                  type="button"
-                  className="start-cta-btn"
-                  onClick={startRun}
-                >
-                  Start Game
-                </button>
-                <span className="start-cta-hint">
-                  Press Space or Enter to begin
-                </span>
               </div>
             </div>
 
-            <aside className="start-aside" aria-label="Controls and scoring">
-              <div className="temple-crest-wrap" aria-hidden="true">
-                <svg
-                  className="temple-crest-svg"
-                  viewBox="0 0 220 132"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                >
-                  <circle
-                    cx="110"
-                    cy="58"
-                    r="44"
-                    fill="url(#sunGlow)"
-                    opacity="0.32"
-                  />
-                  <path
-                    d="M34 114H186"
-                    stroke="#947452"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                  />
-                  <rect
-                    x="56"
-                    y="48"
-                    width="22"
-                    height="64"
-                    rx="2"
-                    fill="#5C4430"
-                    stroke="#987454"
-                    strokeWidth="1.5"
-                  />
-                  <rect
-                    x="142"
-                    y="48"
-                    width="22"
-                    height="64"
-                    rx="2"
-                    fill="#5C4430"
-                    stroke="#987454"
-                    strokeWidth="1.5"
-                  />
-                  <path
-                    d="M44 48L110 20L176 48H44Z"
-                    fill="#463324"
-                    stroke="#B68B60"
-                    strokeWidth="2"
-                    strokeLinejoin="round"
-                  />
-                  <rect
-                    x="48"
-                    y="44"
-                    width="124"
-                    height="8"
-                    rx="2"
-                    fill="#7D5C40"
-                    stroke="#C59B6D"
-                    strokeWidth="1.2"
-                  />
-                  <circle
-                    cx="110"
-                    cy="76"
-                    r="17"
-                    fill="url(#coinGrad)"
-                    stroke="#FDE68A"
-                    strokeWidth="2"
-                  />
-                  <rect
-                    x="104"
-                    y="70"
-                    width="12"
-                    height="12"
-                    rx="2"
-                    transform="rotate(45 110 76)"
-                    stroke="#92400E"
-                    strokeWidth="2"
-                  />
-                  <defs>
-                    <radialGradient
-                      id="sunGlow"
-                      cx="0"
-                      cy="0"
-                      r="1"
-                      gradientUnits="userSpaceOnUse"
-                      gradientTransform="translate(110 58) rotate(90) scale(44)"
-                    >
-                      <stop stopColor="#FBBF24" />
-                      <stop offset="1" stopColor="#F59E0B" stopOpacity="0" />
-                    </radialGradient>
-                    <linearGradient
-                      id="coinGrad"
-                      x1="96"
-                      y1="62"
-                      x2="124"
-                      y2="90"
-                      gradientUnits="userSpaceOnUse"
-                    >
-                      <stop stopColor="#FEF08A" />
-                      <stop offset="0.6" stopColor="#F59E0B" />
-                      <stop offset="1" stopColor="#B45309" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </div>
+            <div className="lobby-play-row">
+              <p className="lobby-play-note">{activeConfig.description}</p>
+              <button
+                type="button"
+                className="lobby-play-btn"
+                onClick={startRun}
+              >
+                Play Now
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
-              <div className="start-guide-list">
-                <div className="start-guide-row">
-                  <span>Jump & Double Jump</span>
-                  <span className="kbd-key">Space / Up / Tap</span>
-                </div>
-                <div className="start-guide-row">
-                  <span>Fast Drop</span>
-                  <span className="kbd-key">Down / S</span>
-                </div>
-                <div className="start-guide-row">
-                  <span>Pause</span>
-                  <span className="kbd-key">P / Esc</span>
-                </div>
-                <div className="start-guide-row">
-                  <span>Relic Coin Bonus</span>
-                  <span className="kbd-key">+5 pts</span>
-                </div>
+      {/* Controls & Scoring Overlay from Lobby */}
+      {gameState === "TITLE_MENU" && showGuide && (
+        <div
+          className="modal-backdrop"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            setGuideSynced(false);
+          }}
+        >
+          <section
+            className="modal-card"
+            aria-label="Controls and Scoring"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <span className="modal-kicker">How to Play</span>
+              <h2 className="modal-title">Runner Controls</h2>
+              <p className="modal-desc">
+                Clear stone pillars, collect golden coins to unlock runner
+                trails, and use double jumps for tall totems.
+              </p>
+            </div>
+
+            <div className="controls-list">
+              <div className="control-row">
+                <span>Jump & Double Jump</span>
+                <span className="kbd-key">Space / Up / Tap</span>
               </div>
-            </aside>
+              <div className="control-row">
+                <span>Fast Drop in Mid-Air</span>
+                <span className="kbd-key">Down / S</span>
+              </div>
+              <div className="control-row">
+                <span>Pause or Resume</span>
+                <span className="kbd-key">P / Esc</span>
+              </div>
+              <div className="control-row">
+                <span>Mute / Unmute Sound</span>
+                <span className="kbd-key">M</span>
+              </div>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => setGuideSynced(false)}
+              >
+                Got It
+              </button>
+            </div>
           </section>
         </div>
       )}
@@ -1430,7 +1723,7 @@ export default function App() {
                   setStateSynced("TITLE_MENU");
                 }}
               >
-                Title Menu
+                Lobby
               </button>
             </div>
           </section>
